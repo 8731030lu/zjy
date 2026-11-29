@@ -15,11 +15,11 @@
 - [ ] 图注、表头、公式块、文献条目均已覆盖（不因"小段"被忽略）。
 
 ## 三查：关系准
-- [ ] 数字：数值、精度、小数点、负号原样；不换算、不四舍五入。
+- [ ] 数字：数值、精度、小数点、负号原样；不换算、不四舍五入；数量级（10³/10⁻³）、小数位、数字与单位绑定不丢不改。
 - [ ] 单位：量纲、±、~、≤、≥、×、^ 等符号原样。
 - [ ] 公式：内容与编号保留，只译周围文字。
 - [ ] 编号：文献 `[n]`、图 `Fig. n`、表 `Table n`、公式 `Eq. (n)` 原样。
-- [ ] 否定与限定：not / only / unless / at least / no / without / approximately 不丢、不反。
+- [ ] 否定与限定：not / only / unless / at least / no / without / approximately 不丢、不反、不弱化（极性不反转、强度不升降）。
 - [ ] 指代：this / it / former / latter 指代不明处已译成显式名词。
 - [ ] 因果与让步：because / due to / although / despite / whereas 关系保留。
 
