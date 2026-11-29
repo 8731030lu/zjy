@@ -63,10 +63,10 @@ description: 将科研论文翻译为可核验的双语对照结果，锁定术�
 
 ### 第 4 步：逐段翻译（硬约束）
 逐段翻译，携带"上一段要点 + 当前活动术语表"。每段必须遵守：
-- **数字与单位**：数值、量纲、误差、区间符号（±、~、≤、≥、×、^）原样保留；不换算单位、不四舍五入。
+- **数字与单位**：数值、量纲、误差、区间符号（±、~、≤、≥、×、^）原样保留；不换算单位、不四舍五入；**正负号、数量级（10³/10⁻³）、小数位、数字与单位绑定（如 5 mm 不拆开）不丢不改**。
 - **公式**：公式内容与编号保留，只译包围文字。
 - **编号**：文献 `[1]`、图 `Fig. 3`、表 `Table 2`、公式 `Eq. (4)` 原样保留。
-- **否定与限定**：not / only / unless / at least / at most / no / without / approximately / up to 精确译出，不丢、不反。
+- **否定与限定**：not / only / unless / at least / at most / no / without / approximately / up to 精确译出，**不丢、不反、不弱化**：极性（肯定/否定）不反转，程度词强度不升降（如 approximately 不译成"精确地"、at least 不译成"大约"）。
 - **指代**：this / it / they / former / latter / the former / the latter 指代不明时译成显式名词（如"该方法""前者（X）"）。
 - **因果与让步**：because / due to / although / despite / whereas / however 关系保留。
 - **术语**：一律用锁定译名，禁止临时改译；缩写首次给出全称，之后保持。
@@ -75,7 +75,7 @@ description: 将科研论文翻译为可核验的双语对照结果，锁定术�
 每段输出一行：`para_id | 原文 | 译文 | 页码 | 章节 | 类型 | 备注`，写入 `/app/output/bilingual.md`（格式见 `resources/bilingual_schema.md`）。译不准、保留原文、OCR 存疑处显式标注 `【未译】/【待确认】/【OCR 存疑】`，不静默跳过。
 
 ### 第 6 步：译文核验（四查，逐项记过/不过）
-按 `resources/verification_checklist.md` 逐项核对，**每项在 `/app/output/verification.md` 明确写"通过 / 不通过"及证据**：
+按 `resources/verification_checklist.md` 逐项核对，**先把每段译文与原文逐句对齐比对**（重点核对数字、单位、公式、编号、否定、指代是否一一对应），再对**每项在 `/app/output/verification.md` 明确写"通过 / 不通过"及证据**：
 1. **术语稳**：同一术语在标题/摘要/正文/图注/结论中译名一致；术语表条目齐全、无空译名。
 2. **段落全**：`para_id` 数量与顺序同 `source.json` 一致，无漏段、重段、错位；跨页/跨栏接续正确。
 3. **关系准**：数字、单位、公式、图表与文献编号、否定限定、指代、因果让步与原文一致。
