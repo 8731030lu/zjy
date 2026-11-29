@@ -84,7 +84,7 @@ description: 将科研论文翻译为可核验的双语对照结果，锁定术�
 发现"不通过"项 → **就地修正 → 对该项重新核验**；修正后仍无法判定的，列入 `uncertainty.ambiguous`，不写成事实。
 
 ### 第 7 步：写结构化结果
-写 `/app/output/result.json`（结构见上）。`status` 取值：全部完成 `success`；有缺漏/存疑 `partial` 并在 `status_reason` 说明；材料冲突 `cannot_judge`；材料缺失 `refused`。`evidence` 至少覆盖每个关键结论的定位；`change_log` 记录锁定、回填、修正等关键动作。
+写 `/app/output/result.json`（结构见上）。`status` 取值：全部完成 `success`；有缺漏/存疑 `partial` 并在 `status_reason` 说明；材料冲突 `cannot_judge`；材料缺失 `refused`。`evidence` 覆盖**每个段落**（每段一条，含 `para_id`/`page`/`section`/`kind`，与 `source.json` 一一对应）；`change_log` 记录锁定、回填、修正等关键动作。
 
 ## 异常处理
 
