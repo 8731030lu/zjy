@@ -5,101 +5,106 @@ description: 将科研论文翻译为可核验的双语对照结果，锁定术�
 
 # 文献翻译 Skill
 
-把一篇（或一个明确段落区间的）真实科研论文翻译为**可复核的双语对照结果**。验收只有四个口径：**术语稳、段落全、关系准、可核验**。
-
-## 触发与适用
-
-- 适用：科研论文的全文 / 摘要 / 章节 / 指定段落区间的翻译；双语段落对照；术语一致性翻译；长文分段续译；译文核验与修改建议。
-- 边界：面向"内容准确、可复核"的学术翻译，不做文学化润色；若目标文本不是学术文献，仍按本流程处理，并在 `result.json.status_reason` 说明。
+把一篇（或指定段落区间的）真实科研论文翻译为**可复核的双语对照结果**。验收四口径：**术语稳、段落全、关系准、可核验**。
 
 ## 输入与输出
 
-环境提供：
-- `/input/case.json`：`case_id`、任务说明、材料路径、输出字段要求（若含 `output_contract`，必须逐字保留其字段名）
-- `/input/task.md`：本次翻译的目标语言、范围（全文/指定区间）、格式等具体要求
-- 材料文件：论文 PDF 或文本（路径见 case.json / task.md，**读实际文件，不凭标签猜内容**）
+读 `/input/case.json`（`case_id`、任务、材料路径、`output_contract`）与 `/input/task.md`（目标语言、范围、格式）。**逐条读 `output_contract`，抠出确切字段名，不得改名、漏项、错填**。材料读实际文件，不凭标签猜内容。工作目录 `/app/work/`，产物 `/app/output/`。
 
-工作目录 `/app/work/`，最终产物 `/app/output/`：
-
-| 产物 | 路径 | 说明 |
-|---|---|---|
-| 原文抽取清单 | `/app/work/source.json` | 每段一行：段号、页码、章节、类型、原文 |
-| 锁定术语表 | `/app/output/terminology.tsv` | 源词→译名→首现位置→备注 |
-| 双语对照 | `/app/output/bilingual.md` | 段级原文/译文对照 |
-| 核验报告 | `/app/output/verification.md` | 四查结果与待人工确认清单 |
-| 结构化结果 | `/app/output/result.json` | 见下 |
-
-### result.json 必含字段
+### result.json（状态分离 + 可核验）
 
 ```json
 {
   "case_id": "…",
-  "status": "success | partial | cannot_judge | refused",
+  "parse": { "status": "ok | partial | failed", "reason": "…" },
+  "case_status": "complete | incomplete | blocked | failed",
   "status_reason": "…",
   "main_result": { "translation": "…", "bilingual": "…", "terminology": "…" },
-  "evidence": [ { "para_id": "P1", "page": 1, "section": "Abstract", "kind": "body", "sentence": "S1" } ],
+  "document_structure": {
+    "title": { "text": "…", "page": 1 },
+    "author": { "text": "…", "page": 1 },
+    "abstract": { "page": 1 },
+    "sections": [ { "heading": "…", "page": 2 } ],
+    "figures": [ { "caption": "…", "page": 3 } ],
+    "tables": [ { "header": "…", "page": 4, "rows": 5 } ],
+    "formulas": [ { "number": "(1)", "page": 2 } ],
+    "references": [ { "number": 1, "page": 10 } ]
+  },
+  "evidence": [ { "para_id": "P1", "page": 1, "quote": "…原文逐字…" } ],
   "uncertainty": { "unreported": [], "ambiguous": [], "untranslated": [] },
-  "verification": { "terminology_ok": true, "paragraph_ok": true, "relation_ok": true },
+  "verification": {
+    "required_fields": "pass | fail", "contract_coverage": "pass | fail",
+    "page_range": "pass | fail", "verbatim_quote": "pass | fail",
+    "number_traceability": "pass | fail", "table_rowcol": "pass | fail",
+    "missing_declaration": "pass | fail"
+  },
   "change_log": ["…"]
 }
 ```
 
-若 `case.json` 声明了 `output_contract`，把它的**每个字段**原样并入 `main_result`，不得改名、漏项。
+**状态由校验决定，不由乐观决定**：
+- `parse.status` 只反映文档能否读（读全 = ok；有残缺 = partial；读不了 = failed）；
+- `case_status` 反映 `output_contract` 必填字段是否答完（全答完且过校验 = complete；缺项 = incomplete；答不出已声明 = blocked；运行失败 = failed）；
+- 生成结果时先写 `incomplete`，答不出的字段写 `"missing_information（对象不存在/原文未报告/解析失败）"` 并记 `blocked`，只有全部必填字段通过证据校验才允许改 `complete`；
+- 合同字段在 `main_result` 里，并把合同根字段**镜像**到 result 根（如 `result["answer"]`），评委按顶层取值也能拿到。
 
-## 执行步骤（严格顺序）
+## Workflow
 
-### 第 1 步：读输入，划边界
-读 `/input/case.json` 与 `/input/task.md`，确定：目标语言、翻译范围（全文还是某区间）、输出字段。记录 `case_id` 与材料路径。若范围是区间，先定位起始页与段落，只译区间内，但术语口径仍取全文。
+### 1. 读输入，划边界
+读 `case.json` 与 `task.md`，逐条列出 `output_contract` 的必填字段清单；确定目标语言、范围、输出字段。记录 `case_id` 与材料路径。区间任务先定位起止页/段。
 
-### 第 2 步：抽取原文并编号
-读材料实际文件，抽取全文文本，保留结构。给每个**语义段落**分配稳定 `para_id`（P1、P2…），规则见 `resources/bilingual_schema.md`。关键规则：
-- 按阅读顺序编号，跨页、跨栏、跨章节的续段**合并为一段**并标注接续位置；
-- 图注、表头、公式块、文献条目是独立段，用 `kind` 区分 `body/heading/caption/table/formula/reference`；
-- 每段记录 `page`、`section`、`sentence` 起止，写入 `/app/work/source.json`。
+### 2. 抽取原文、编号并建 document_structure
+读材料实际文件，抽取全文文本，写 `/app/work/source.json`。给每个语义段 `para_id`（P1、P2…），跨页/跨栏/跨章节续段合并，`kind` 区分 `body/heading/caption/table/formula/reference`。**同时**抽取标题、作者、摘要、章节标题、图题注、表（表头/行数/跨页）、公式编号、参考文献，逐项带页码，写入 `document_structure`。小段（图注/表头/公式/文献）不可跳过。
 
-### 第 3 步：建术语表并锁定
-从标题、摘要、正文、图注、结论抽取领域术语与缩写，为每个术语定**唯一译名**，写入 `/app/output/terminology.tsv`（格式见 `resources/terminology_schema.md`）。
-**锁定后再翻译**：翻译中只准用术语表里的译名；遇到新术语先回填术语表（源词、译名、首现位置）再用。全篇"先锁定、后使用、遇新回填"。
+### 3. 建术语表并锁定
+从标题/摘要/正文/图注/结论抽术语与缩写，定唯一译名，写 `/app/output/terminology.tsv`。**先锁定、后使用、遇新回填**：翻译只准用表内译名。
 
-### 第 4 步：逐段翻译（硬约束）
-逐段翻译，携带"上一段要点 + 当前活动术语表"。每段必须遵守：
-- **数字与单位**：数值、量纲、误差、区间符号（±、~、≤、≥、×、^）原样保留；不换算单位、不四舍五入；**正负号、数量级（10³/10⁻³）、小数位、数字与单位绑定（如 5 mm 不拆开）不丢不改**。
+### 4. 逐段翻译（硬约束）
+逐段翻译，携带"上一段要点 + 活动术语表"。每段必须遵守：
+- **数字与单位**：数值、量纲、误差、区间符号（±、~、≤、≥、×、^）原样；不换算、不四舍五入；正负号、数量级（10³/10⁻³）、小数位、数字与单位绑定不丢不改。
 - **公式**：公式内容与编号保留，只译包围文字。
-- **编号**：文献 `[1]`、图 `Fig. 3`、表 `Table 2`、公式 `Eq. (4)` 原样保留。
-- **否定与限定**：not / only / unless / at least / at most / no / without / approximately / up to 精确译出，**不丢、不反、不弱化**：极性（肯定/否定）不反转，程度词强度不升降（如 approximately 不译成"精确地"、at least 不译成"大约"）。
-- **指代**：this / it / they / former / latter / the former / the latter 指代不明时译成显式名词（如"该方法""前者（X）"）。
+- **编号**：文献 `[1]`、图 `Fig. 3`、表 `Table 2`、公式 `Eq. (4)` 原样。
+- **否定与限定**：not / only / unless / at least / at most / no / without / approximately / up to 精确译出，不丢、不反、不弱化（极性不反转、强度不升降）。
+- **指代**：this / it / they / former / latter 指代不明时译成显式名词。
 - **因果与让步**：because / due to / although / despite / whereas / however 关系保留。
-- **术语**：一律用锁定译名，禁止临时改译；缩写首次给出全称，之后保持。
+- **术语**：一律用锁定译名；缩写首现给全称。
 
-### 第 5 步：双语对照输出
-每段输出一行：`para_id | 原文 | 译文 | 页码 | 章节 | 类型 | 备注`，写入 `/app/output/bilingual.md`（格式见 `resources/bilingual_schema.md`）。译不准、保留原文、OCR 存疑处显式标注 `【未译】/【待确认】/【OCR 存疑】`，不静默跳过。
+### 5. 双语对照输出
+每段一行写 `/app/output/bilingual.md`：`para_id | 原文 | 译文 | 页码 | 章节 | 类型 | 备注`。译不准/存疑处标 `【未译】/【待确认】/【OCR 存疑】`。
 
-### 第 6 步：译文核验（四查，逐项记过/不过）
-按 `resources/verification_checklist.md` 逐项核对，**先把每段译文与原文逐句对齐比对**（重点核对数字、单位、公式、编号、否定、指代是否一一对应），再对**每项在 `/app/output/verification.md` 明确写"通过 / 不通过"及证据**：
-1. **术语稳**：同一术语在标题/摘要/正文/图注/结论中译名一致；术语表条目齐全、无空译名。
-2. **段落全**：`para_id` 数量与顺序同 `source.json` 一致，无漏段、重段、错位；跨页/跨栏接续正确。
-3. **关系准**：数字、单位、公式、图表与文献编号、否定限定、指代、因果让步与原文一致。
-4. **可核验**：每段译文有页码/段落/句子定位；未译、存疑项已标注并列入 `uncertainty`。
+### 6. 写结果（parse.status + case_status）
+写 `/app/output/result.json`：`parse.status` 按文档可读性；`case_status` 按必填字段完成度（先 `incomplete`，过校验后 `complete`）；`evidence` 给**每个关键结论**一条 `{para_id, page, quote}`（quote 为原文逐字引用）；`document_structure` 逐项带页码。
 
-发现"不通过"项 → **就地修正 → 对该项重新核验**；修正后仍无法判定的，列入 `uncertainty.ambiguous`，不写成事实。
+## Validation（7 项，逐项 pass/fail）
 
-### 第 7 步：写结构化结果
-写 `/app/output/result.json`（结构见上）。`status` 取值：全部完成 `success`；有缺漏/存疑 `partial` 并在 `status_reason` 说明；材料冲突 `cannot_judge`；材料缺失 `refused`。`evidence` 至少覆盖每个关键结论的定位；`change_log` 记录锁定、回填、修正等关键动作。
+写结果前逐项执行，每项在 `verification` 写 `pass`/`fail`：
+1. **required_fields**：`output_contract` 每个必填字段都有值，空字段 = fail。
+2. **contract_coverage**：合同字段全部出现在 `main_result` 且字段名一致。
+3. **page_range**：所有 `page` 都在文档实际页码范围，无越界。
+4. **verbatim_quote**：每条 `evidence.quote` 能在原文**逐字命中**；命不中 = fail。
+5. **number_traceability**：译文里每个数字都能在对应原文 `quote` 里找到，无凭空数字。
+6. **table_rowcol**：表格的 表头/行数/列值 与原文一致。
+7. **missing_declaration**：答不出的字段都写了 `missing_information` 且 `case_status=blocked`，无静默空值。
 
-## 异常处理
+发现 `fail` → **就地修正 → 重验该项**；修正后仍无法判定的列入 `uncertainty`，不写成事实。
 
-按 `resources/error_handling.md` 处置：文字层缺失→OCR；公式/表格为图片→保留并标注；参考文献无法解析→原样保留；原文残缺→`partial` 并写明；材料缺失→`refused`。**不编造原文没有的内容。**
+## Failure modes
+
+| 症状 | 动作 |
+|---|---|
+| 文字层缺失/扫描件 | OCR 识别，识别不清标 `【OCR 存疑】` 并保留原文 |
+| 公式/表格为图片 | 保留原样，标"图内未译"；不凭视觉猜数字或公式 |
+| 参考文献无法解析 | 原样保留，不猜测补全 |
+| 原文残缺/截断 | `case_status=blocked`，写清缺失范围 |
+| 必填字段答不出 | 写 `missing_information` + 原因，记 `blocked` |
+| 材料缺失 | `parse.status=failed`，`case_status=failed`，写原因 |
+
+不编造原文没有的数据或内容。
+
+## 预算
+
+64 次请求 / 900 秒 / 单响应 ≤16384 token。**先求全文覆盖，再求局部精致**：读入→抽取→术语→翻译→对照→校验→输出，每阶段一次或几次请求；每完成一阶段即写盘，失败仍有部分产物。降级顺序：① 全文段落覆盖 → ② 术语一致 → ③ 数字/公式/引用保护 → ④ 逐条证据。
 
 ## 资源
 
-- `resources/terminology_schema.md`：术语表格式、锁定/回填/验证规则
-- `resources/bilingual_schema.md`：段号生成、段落对齐、双语对照与 evidence 格式
-- `resources/verification_checklist.md`：四查清单
-- `resources/error_handling.md`：异常处理手册
-- `resources/usage.md`：使用与方法说明、最小调用示例
-
-## 最小调用示例（示意，非正式案例）
-
-输入 `case.json`：`{"case_id": "demo", "task": "翻译摘要为中文"}`，`task.md`：`目标语言=中文，范围=摘要`。
-执行：读输入 → 抽摘要段（P1）→ 锁术语 → 译 P1 → 四查 → 写结果。
-输出 `result.json`：`status:"success"`，`main_result.translation` 为摘要译文，`evidence:[{para_id:"P1", page:1, section:"Abstract", kind:"body"}]`。
+`resources/terminology_schema.md`（术语表格式）、`resources/bilingual_schema.md`（段号/对齐/evidence 格式）、`resources/verification_checklist.md`（四查清单）、`resources/error_handling.md`（异常处理）、`resources/usage.md`（使用说明与示例）。
