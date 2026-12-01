@@ -21,8 +21,11 @@ python scripts/extract_pdf.py /input/paper.pdf --out /app/work/paper_text.json
 # 2) Agent 读原文，按 FIELD_DICTIONARY.md 产出 /app/work/slides.json
 #    （章节对齐 + 字段抽取 + 证据锚点 + 讲稿）
 
-# 3) 生成 PPTX、渲染预览、写 result.json
-python scripts/build_ppt.py --case /input/case.json --slides /app/work/slides.json --out /app/output
+# 3) 校验锚点与覆盖，修正后生成
+python scripts/verify_anchors.py --slides /app/work/slides.json --text /app/work/paper_text.json --out /app/work/verification.json
+
+# 4) 生成 PPTX、渲染预览、写 result.json 与 run_manifest.json
+python scripts/build_ppt.py --case /input/case.json --slides /app/work/slides.json --out /app/output --verify /app/work/verification.json
 ```
 
 ## 输出（`/app/output/`）
@@ -32,7 +35,8 @@ python scripts/build_ppt.py --case /input/case.json --slides /app/work/slides.js
 - `slides_preview/page-*.png` — 每页 PNG 预览
 - `slides.json` — 结构化幻灯片内容
 - `paper_notes.md` — Markdown 版结构化笔记
-- `result.json` — `case_id` + 全部 `output_contract` 字段 + 状态/来源/不确定性/变更记录
+- `result.json` — `case_id` + 全部 `output_contract` 字段 + 状态/来源/不确定性/自检/锚点校验
+- `run_manifest.json` — 可复现清单（命令、输入、产物、时间戳）
 
 ## 依赖
 
@@ -88,10 +92,10 @@ python scripts/build_ppt.py --case /input/case.json --slides /app/work/slides.js
 
 ## 自检清单
 
-- [ ] 每章至少一页，顺序与论文一致（对得上）
-- [ ] 研究问题/数据/方法/发现/局限齐全（留得住）
-- [ ] 每条论断有页码/段落/图表锚点（找得回）
+- [ ] 每章至少一页，`section` 用原文章节名，顺序一致，含章节承接（对得上）
+- [ ] 论文卡片字段齐备：研究问题/数据/方法/发现/贡献/适用范围（留得住）
+- [ ] 每条论断有 `evidence_status` 与锚点；`reported`/`inferred` 必有锚点，`unreported`/`uncertain` 必为 null 且未写成事实（找得回）
 - [ ] `.pptx` 可编辑，讲稿备注已写入（用得上）
 - [ ] 渲染预览存在且与 `.pptx` 一致；缺预览已标注
-- [ ] `result.json` 含 `case_id` 与全部 `output_contract` 字段，未报告/无法判断/冲突已如实标注
+- [ ] `result.json` 含 `case_id`、全部 `output_contract` 字段与 `self_check`，未报告/无法判断/冲突已如实标注
 - [ ] 未编造测试成绩、正式案例答案或运行日志
