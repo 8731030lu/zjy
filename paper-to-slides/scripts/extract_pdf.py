@@ -109,9 +109,14 @@ def main() -> int:
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
-    print(json.dumps({"status": "ok", "engine": engine,
-                      "total_pages": len(pages), "total_chars": total_chars,
-                      "warnings": warnings}, ensure_ascii=False))
+    try:
+        print(json.dumps({"status": "ok", "engine": engine,
+                          "total_pages": len(pages), "total_chars": total_chars,
+                          "warnings": warnings}, ensure_ascii=False))
+    except UnicodeEncodeError:
+        print(json.dumps({"status": "ok", "engine": engine,
+                          "total_pages": len(pages), "total_chars": total_chars,
+                          "warnings": warnings}, ensure_ascii=True))
     return 0
 
 
