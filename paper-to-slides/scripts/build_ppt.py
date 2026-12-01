@@ -215,12 +215,33 @@ def write_notes_md(slides: dict, out_md: str) -> None:
     lines.append(f"- 研究问题：{summary.get('research_question') or '未识别'}")
     lines.append(f"- 主要发现：{summary.get('key_finding') or '未识别'}")
     lines.append(f"- 贡献：{summary.get('contribution') or '未识别'}")
+
+    def _fmt_md(v, keys):
+        if isinstance(v, dict):
+            segs = [f"{k}={v[k]}" for k in keys if v.get(k)]
+            return "；".join(segs) if segs else "未识别"
+        return v if v else "未识别"
+
+    lines.append(f"- 数据：{_fmt_md(summary.get('data'), ('name', 'scale', 'source'))}")
+    lines.append(f"- 方法条件：{_fmt_md(summary.get('methods'), ('model', 'params'))}")
+    if summary.get("scope"):
+        lines.append(f"- 适用范围/前提：{summary['scope']}")
+    kf = summary.get("key_findings") or []
+    for f in kf:
+        parts = [f.get("claim") or ""]
+        if f.get("value") is not None:
+            parts.append(f"{f['value']} {f.get('unit') or ''}".strip())
+        prem = f"〔前提：{f['premise']}〕" if f.get("premise") else ""
+        anchor = f"〔{f.get('anchor') or '未定位'}〕"
+        lines.append(f"- 发现：{'；'.join(parts)} {anchor}{prem}")
     for it in items:
         lines.append(f"\n## {it.get('section') or it.get('title') or '未命名'}")
         for b in (it.get("bullets") or []):
             anchor = b.get("anchor") or "未定位"
             status = b.get("evidence_status") or "reported"
-            lines.append(f"- {b.get('text') or ''}  〔{status}·{anchor}〕")
+            prem = b.get("premise")
+            prem_str = f"  〔前提：{prem}〕" if prem else ""
+            lines.append(f"- {b.get('text') or ''}  〔{status}·{anchor}〕{prem_str}")
         if it.get("speaker_notes"):
             lines.append(f"\n> 讲稿：{it['speaker_notes']}")
     lim = slides.get("limitations") or []
@@ -228,6 +249,14 @@ def write_notes_md(slides: dict, out_md: str) -> None:
         lines.append("\n## 局限与证据边界")
         for x in lim:
             lines.append(f"- {x.get('text') or ''}  〔{x.get('status', 'unreported')}·{x.get('anchor') or '未定位'}〕")
+    kp = slides.get("knowledge_points") or []
+    if kp:
+        lines.append("\n## 知识清单")
+        for k in kp:
+            term = k.get("term") or ""
+            if k.get("abbr"):
+                term += f"（{k['abbr']}）"
+            lines.append(f"- [{k.get('category') or 'concept'}] {term}：{k.get('definition') or ''}  〔{k.get('anchor') or '未定位'}〕")
     os.makedirs(os.path.dirname(os.path.abspath(out_md)) or ".", exist_ok=True)
     with open(out_md, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -283,8 +312,66 @@ def _best_value(*candidates: Any) -> Any:
     return None
 
 
+def self_check(slides: dict) -> dict:
+    """Validate the four principles and return a pass/issues report."""
+    issues = {"align": [], "retain": [], "findable": [], "usable": []}
+    summary = slides.get("summary") or {}
+    items = slides.get("slides") or []
+
+    # 对得上：章节非空、每章有原文章节名
+    if not items:
+        issues["align"].append("no sections: slides[] is empty")
+    else:
+        for i, it in enumerate(items):
+            if not (it or {}).get("section"):
+                issues["align"].append(f"slide {i + 1} missing section name")
+
+    # 留得住：论文卡片字段齐备
+    for key in ("research_question", "key_finding"):
+        if not summary.get(key):
+            issues["retain"].append(f"summary.{key} missing")
+    has_methods = summary.get("methods") or any(
+        (it.get("section") or "").lower() in ("methods", "method", "实验方法", "方法", "实验", "experiments")
+        for it in items)
+    if not has_methods:
+        issues["retain"].append("methods/method conditions missing")
+    if not (summary.get("data") or summary.get("scope")):
+        issues["retain"].append("data or scope missing")
+
+    # 找得回：每条论断有 evidence_status；reported/inferred 必有锚点
+    total_bullets = 0
+    anchor_missing = 0
+    unlabeled = 0
+    for it in items:
+        for b in (it.get("bullets") or []):
+            total_bullets += 1
+            st = b.get("evidence_status")
+            if not st:
+                unlabeled += 1
+            elif st in ("reported", "inferred") and not b.get("anchor"):
+                anchor_missing += 1
+    if unlabeled:
+        issues["findable"].append(f"{unlabeled} bullets missing evidence_status")
+    if anchor_missing:
+        issues["findable"].append(f"{anchor_missing} reported/inferred bullets missing anchor")
+    if total_bullets == 0:
+        issues["findable"].append("no bullets at all")
+
+    # 用得上：讲稿备注覆盖
+    notes_count = sum(1 for it in items if (it or {}).get("speaker_notes"))
+    if notes_count < len(items):
+        issues["usable"].append(f"only {notes_count}/{len(items)} slides have speaker_notes")
+
+    return {
+        "align": {"pass": not issues["align"], "issues": issues["align"]},
+        "retain": {"pass": not issues["retain"], "issues": issues["retain"]},
+        "findable": {"pass": not issues["findable"], "issues": issues["findable"]},
+        "usable": {"pass": not issues["usable"], "issues": issues["usable"]},
+    }
+
+
 def write_result(case: dict, slides: dict, artifacts: dict, status: str, reason: str,
-                 out_json: str) -> dict:
+                 out_json: str, check: dict | None = None, verify: dict | None = None) -> dict:
     paper = slides.get("paper") or {}
     summary = slides.get("summary") or {}
     items = slides.get("slides") or []
@@ -297,16 +384,44 @@ def write_result(case: dict, slides: dict, artifacts: dict, status: str, reason:
                 ("results", "result", "结果", "讨论", "discussion", "conclusion", "结论")
                 for b in (it.get("bullets") or [])]
 
+    # 论文卡片：把细粒度字段规范化（支持字符串或结构化对象）
+    def _fmt(v, keys):
+        if isinstance(v, dict):
+            segs = [str(v.get(k)) for k in keys if v.get(k)]
+            return "；".join(segs) if segs else None
+        return v
+
+    data_val = _fmt(summary.get("data"), ("name", "scale", "source"))
+    methods_val = _fmt(summary.get("methods"), ("model", "params"))
+
+    kf_list = summary.get("key_findings") or []
+    kf_strings = []
+    for f in kf_list:
+        claim = (f or {}).get("claim")
+        if not claim:
+            continue
+        parts = [claim]
+        if (f or {}).get("value") is not None:
+            v = str(f["value"])
+            u = (f or {}).get("unit")
+            parts.append(f"{v} {u}".strip() if u else v)
+        kf_strings.append("；".join(parts))
+    key_finding_val = summary.get("key_finding") or (kf_strings[0] if kf_strings else None)
+
     field_values = {
         "research_question": summary.get("research_question"),
-        "key_finding": summary.get("key_finding"),
+        "key_finding": key_finding_val,
         "contribution": summary.get("contribution"),
-        "methods": methods or summary.get("methods"),
-        "findings": findings or summary.get("findings"),
-        "results": findings or summary.get("results"),
-        "data": summary.get("data"),
+        "methods": methods or methods_val,
+        "findings": findings or kf_strings or summary.get("findings"),
+        "results": findings or kf_strings or summary.get("results"),
+        "data": data_val,
+        "scope": summary.get("scope"),
+        "premises": [b.get("premise") for it in items for b in (it.get("bullets") or [])
+                     if b.get("premise")],
         "conclusion": summary.get("conclusion") or (findings[-1].get("text") if findings else None),
         "limitations": [x.get("text") for x in lim] or summary.get("limitations"),
+        "knowledge_points": slides.get("knowledge_points"),
         "evidence": [b.get("anchor") for it in items for b in (it.get("bullets") or [])],
         "sources": [b.get("anchor") for it in items for b in (it.get("bullets") or [])],
     }
@@ -325,13 +440,24 @@ def write_result(case: dict, slides: dict, artifacts: dict, status: str, reason:
         "sections": [{"section": it.get("section"), "title": it.get("title"),
                       "evidence": [b.get("anchor") for b in (it.get("bullets") or [])]}
                      for it in items],
+        "knowledge_points": slides.get("knowledge_points"),
         "uncertainty": {
             "unreported": [b.get("text") for it in items for b in (it.get("bullets") or [])
-                           if (b.get("evidence_status") in ("unreported",))],
+                           if (b.get("evidence_status") == "unreported")],
             "inferred": [b.get("text") for it in items for b in (it.get("bullets") or [])
                          if (b.get("evidence_status") == "inferred")],
+            "uncertain": [b.get("text") for it in items for b in (it.get("bullets") or [])
+                          if (b.get("evidence_status") == "uncertain")],
+            "conflict": [b.get("text") for it in items for b in (it.get("bullets") or [])
+                         if (b.get("evidence_status") == "conflict")],
             "limitations": [x.get("text") for x in lim],
         },
+        "self_check": check,
+        "anchor_verification": (verify or {}).get("anchor_verification"),
+        "section_coverage": (verify or {}).get("section_coverage"),
+        "premises": [b.get("premise") for it in items for b in (it.get("bullets") or [])
+                     if b.get("premise")],
+        "key_findings": kf_list,
         "artifacts": artifacts,
         "change_records": [
             {"what": "built editable PPTX + notes + evidence anchors from slides.json",
@@ -348,11 +474,40 @@ def write_result(case: dict, slides: dict, artifacts: dict, status: str, reason:
     return result
 
 
+def write_run_manifest(case: dict, artifacts: dict, status: str, reason: str,
+                       out_dir: str, verify_path: str | None) -> str:
+    """Write a reproducibility manifest (commands, inputs, outputs)."""
+    manifest = {
+        "case_id": case.get("case_id"),
+        "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+        "status": status,
+        "reason": reason,
+        "python": {"version": sys.version.split()[0], "platform": sys.platform},
+        "scripts": ["extract_pdf.py", "verify_anchors.py", "build_ppt.py"],
+        "inputs": {
+            "case_json": "case.json",
+            "slides_json": "slides.json",
+            "verification_report": os.path.basename(verify_path) if verify_path else None,
+        },
+        "outputs": artifacts,
+        "reproduce_hint": [
+            "python scripts/extract_pdf.py <paper.pdf> --out /app/work/paper_text.json",
+            "python scripts/verify_anchors.py --slides /app/work/slides.json --text /app/work/paper_text.json --out /app/work/verification.json",
+            "python scripts/build_ppt.py --case /input/case.json --slides /app/work/slides.json --out /app/output --verify /app/work/verification.json",
+        ],
+    }
+    path = os.path.join(out_dir, "run_manifest.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return os.path.basename(path)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build editable PPTX + previews + result.json.")
     ap.add_argument("--case", required=True, help="path to /input/case.json")
     ap.add_argument("--slides", required=True, help="path to slides.json (structured slide content)")
     ap.add_argument("--out", required=True, help="output dir, e.g. /app/output")
+    ap.add_argument("--verify", default=None, help="optional verification report from verify_anchors.py")
     args = ap.parse_args()
 
     case = read_case(args.case)
@@ -413,12 +568,25 @@ def main() -> int:
     else:
         reason = "；".join(reasons)
 
+    check = self_check(slides)
+    verify = load_json(args.verify, None) if args.verify else None
+    manifest_name = write_run_manifest(case, artifacts, status, reason, out_dir, args.verify)
+    artifacts["run_manifest"] = manifest_name
     result = write_result(case, slides, artifacts, status, reason,
-                          os.path.join(out_dir, "result.json"))
-    print(json.dumps({"status": status, "case_id": case["case_id"],
-                      "artifacts": artifacts, "reason": reason,
-                      "output_contract_fields": case["output_contract"]},
-                     ensure_ascii=False))
+                          os.path.join(out_dir, "result.json"), check=check, verify=verify)
+    try:
+        print(json.dumps({"status": status, "case_id": case["case_id"],
+                          "artifacts": artifacts, "reason": reason,
+                          "self_check": check,
+                          "anchor_verification": (verify or {}).get("anchor_verification"),
+                          "section_coverage": (verify or {}).get("section_coverage"),
+                          "output_contract_fields": case["output_contract"]},
+                         ensure_ascii=False))
+    except UnicodeEncodeError:
+        print(json.dumps({"status": status, "case_id": case["case_id"],
+                          "artifacts": artifacts, "reason": reason,
+                          "output_contract_fields": case["output_contract"]},
+                         ensure_ascii=True))
     return 0 if status != STATUS_UNABLE else 2
 
 
